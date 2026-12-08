@@ -1,0 +1,359 @@
+// Tokenized Reward & Credential System — PostgreSQL schema (Prisma ORM)
+// The database holds application data; the smart contract holds the
+// authoritative points balances, achievement records and credential hashes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------- enums
+
+enum Role {
+  ADMIN
+  ORGANIZER
+  STUDENT
+}
+
+enum EventCategory {
+  HACKATHON
+  WORKSHOP
+  TRAINING
+  COMPETITION
+  SEMINAR
+  OTHER
+}
+
+enum EventStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum ParticipationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum RewardStatus {
+  NOT_SUBMITTED
+  PROCESSING
+  AWARDED
+  FAILED
+}
+
+enum BadgeCategory {
+  PARTICIPATION
+  SKILL
+  ACHIEVEMENT
+  EXCELLENCE
+}
+
+enum CredentialStatus {
+  VALID
+  REVOKED
+}
+
+enum RedemptionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum TransactionType {
+  AWARD
+  REDEEM
+  ACHIEVEMENT
+  REVOKE
+  ORGANIZER_AUTH
+  WALLET_FUNDING
+}
+
+enum TransactionStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+}
+
+// ---------------------------------------------------------------- models
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  passwordHash        String
+  firstName           String
+  lastName            String
+  role                Role      @default(STUDENT)
+  studentNumber       String?   @unique
+  department          String?
+  bio                 String?
+  avatarUrl           String?
+  /// Checksummed Ethereum address (validated by the backend before saving)
+  walletAddress       String    @unique
+  /// Development custodial key, AES-256-GCM encrypted. Null for the admin,
+  /// whose signer comes from ADMIN_PRIVATE_KEY in the environment.
+  encryptedPrivateKey String?
+  /// Organizer permission mirrored on-chain via setOrganizer()
+  onChainAuthorized   Boolean   @default(false)
+  canVerify           Boolean   @default(true)
+  /// Cached copy of the on-chain balance (refreshed after every transaction)
+  pointsBalance       Int       @default(0)
+  isActive            Boolean   @default(true)
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  participations         Participation[]         @relation("StudentParticipations")
+  verifiedParticipations Participation[]         @relation("VerifiedBy")
+  organizedEvents        EventOrganizer[]
+  createdEvents          Event[]                 @relation("EventCreator")
+  badges                 StudentBadge[]
+  credentials            Credential[]            @relation("CredentialStudent")
+  issuedCredentials      Credential[]            @relation("CredentialIssuer")
+  redemptions            Redemption[]
+  transactions           BlockchainTransaction[] @relation("TxStudent")
+  initiatedTransactions  BlockchainTransaction[] @relation("TxInitiator")
+  notifications          Notification[]
+  activities             ActivityLog[]
+
+  @@index([role])
+  @@index([lastName, firstName])
+}
+
+model Event {
+  id          String        @id @default(uuid())
+  title       String
+  description String
+  category    EventCategory @default(WORKSHOP)
+  imageUrl    String?
+  location    String?
+  startDate   DateTime
+  endDate     DateTime
+  /// Points awarded per verified participation. Set by the admin only.
+  points      Int
+  capacity    Int?
+  status      EventStatus   @default(ACTIVE)
+  badgeId     String?
+  createdById String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  badge          Badge?           @relation(fields: [badgeId], references: [id], onDelete: SetNull)
+  createdBy      User             @relation("EventCreator", fields: [createdById], references: [id])
+  organizers     EventOrganizer[]
+  participations Participation[]
+
+  @@index([status, startDate])
+}
+
+model EventOrganizer {
+  eventId     String
+  organizerId String
+  assignedAt  DateTime @default(now())
+
+  event     Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  organizer User  @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, organizerId])
+  @@index([organizerId])
+}
+
+model Participation {
+  id                String              @id @default(uuid())
+  studentId         String
+  eventId           String
+  status            ParticipationStatus @default(PENDING)
+  evidence          String?
+  evidenceUrl       String?
+  verificationNotes String?
+  verifiedById      String?
+  verifiedAt        DateTime?
+  rewardStatus      RewardStatus        @default(NOT_SUBMITTED)
+  pointsAwarded     Int                 @default(0)
+  /// bytes32 achievement identifier used on-chain (unique => no double reward)
+  achievementId     String?             @unique
+  rewardError       String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  student      User                    @relation("StudentParticipations", fields: [studentId], references: [id], onDelete: Cascade)
+  event        Event                   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  verifiedBy   User?                   @relation("VerifiedBy", fields: [verifiedById], references: [id])
+  credential   Credential?
+  studentBadge StudentBadge?
+  transactions BlockchainTransaction[]
+
+  /// One student can never be rewarded twice for the same event.
+  @@unique([studentId, eventId])
+  @@index([eventId, status])
+  @@index([status])
+}
+
+model Badge {
+  id          String        @id @default(uuid())
+  name        String        @unique
+  description String
+  category    BadgeCategory @default(PARTICIPATION)
+  imageUrl    String?
+  /// lucide-react icon name used when no image is uploaded
+  icon        String        @default("Award")
+  color       String        @default("#4f46e5")
+  requirement String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  events        Event[]
+  studentBadges StudentBadge[]
+  credentials   Credential[]
+}
+
+model StudentBadge {
+  id              String   @id @default(uuid())
+  studentId       String
+  badgeId         String
+  participationId String?  @unique
+  awardedAt       DateTime @default(now())
+
+  student       User           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  badge         Badge          @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  participation Participation? @relation(fields: [participationId], references: [id], onDelete: SetNull)
+
+  /// A badge is earned once per student.
+  @@unique([studentId, badgeId])
+}
+
+model Credential {
+  id              String           @id @default(uuid())
+  /// Public identifier used in verification links, e.g. TRS-7K2M9QX4
+  credentialId    String           @unique
+  studentId       String
+  participationId String?          @unique
+  badgeId         String?
+  title           String
+  description     String?
+  issuerName      String
+  issuedById      String
+  issueDate       DateTime         @default(now())
+  /// keccak256 of the canonical credential payload, registered on-chain
+  hash            String           @unique
+  /// bytes32 achievement identifier the credential is bound to on-chain
+  achievementId   String           @unique
+  txHash          String?
+  status          CredentialStatus @default(VALID)
+  revokedAt       DateTime?
+  revokeReason    String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  student       User           @relation("CredentialStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  issuedBy      User           @relation("CredentialIssuer", fields: [issuedById], references: [id])
+  participation Participation? @relation(fields: [participationId], references: [id], onDelete: SetNull)
+  badge         Badge?         @relation(fields: [badgeId], references: [id], onDelete: SetNull)
+
+  @@index([studentId])
+}
+
+model Reward {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String
+  imageUrl    String?
+  icon        String   @default("Gift")
+  pointsCost  Int
+  quantity    Int
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  redemptions Redemption[]
+}
+
+model Redemption {
+  id            String           @id @default(uuid())
+  studentId     String
+  rewardId      String
+  pointsSpent   Int
+  status        RedemptionStatus @default(PENDING)
+  /// bytes32 identifier sent to redeemPoints(); the contract rejects reuse
+  redemptionKey String           @unique
+  txHash        String?
+  failureReason String?
+  fulfilled     Boolean          @default(false)
+  fulfilledAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  student      User                    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  reward       Reward                  @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  transactions BlockchainTransaction[]
+
+  @@index([studentId, status])
+  @@index([rewardId])
+}
+
+model BlockchainTransaction {
+  id              String            @id @default(uuid())
+  txHash          String?           @unique
+  type            TransactionType
+  status          TransactionStatus @default(PENDING)
+  fromAddress     String?
+  walletAddress   String?
+  studentId       String?
+  initiatedById   String?
+  points          Int?
+  /// achievementId / redemptionKey / credential hash, depending on type
+  referenceId     String?
+  description     String
+  participationId String?
+  redemptionId    String?
+  blockNumber     Int?
+  gasUsed         String?
+  errorMessage    String?
+  confirmedAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  student       User?          @relation("TxStudent", fields: [studentId], references: [id], onDelete: SetNull)
+  initiatedBy   User?          @relation("TxInitiator", fields: [initiatedById], references: [id], onDelete: SetNull)
+  participation Participation? @relation(fields: [participationId], references: [id], onDelete: SetNull)
+  redemption    Redemption?    @relation(fields: [redemptionId], references: [id], onDelete: SetNull)
+
+  @@index([studentId, createdAt])
+  @@index([type, status])
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  link      String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model ActivityLog {
+  id        String   @id @default(uuid())
+  actorId   String?
+  action    String
+  message   String
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

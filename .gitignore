@@ -1,0 +1,21 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+
+# Hardhat
+blockchain/artifacts/
+blockchain/cache/
+blockchain/deployments/
+blockchain/typechain-types/
+
+# Generated at deploy time
+backend/src/config/contract.json
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/tests/setup/.test-state.json
+
+.DS_Store
+*.log
