@@ -9,10 +9,168 @@ A university platform that rewards students for taking part in hackathons, works
 
 There are three roles, each with its own dashboard: **Admin**, **Organizer** and **Student**.
 
+Team: Serine Naas, Ibtihal Djezzar, Serine Boutiche, Hibatarrahmane Remmache.
+
+---
+
+## Quick start: run the project step by step
+
+This is the short, complete path from a fresh computer to the running website. The commands are for **Windows PowerShell**; macOS/Linux differences are noted. The sections further down explain each step in more detail.
+
+### Step 1: Install the tools (once)
+
+| Tool | Download | Check it works |
+|---|---|---|
+| Node.js 20 or 22 LTS | <https://nodejs.org> | `node -v` |
+| PostgreSQL 16 | <https://www.postgresql.org/download/windows/> | see step 4 |
+| Git | <https://git-scm.com/download/win> | `git --version` |
+
+When installing PostgreSQL, keep the defaults (port **5432**, user **postgres**) and **write down the password you choose**. At the end the installer opens **Stack Builder**: you don't need it, so click **Cancel**.
+
+Open PowerShell normally, not "as Administrator", so it starts in your user folder.
+
+### Step 2: Get the code
+
+```powershell
+git clone https://github.com/Serinenaas/Tokenized-Reward-credential-system.git
+cd Tokenized-Reward-credential-system
+dir
+```
+
+`dir` must show `backend`, `blockchain`, `frontend`, `docs` and `README.md`. **Every command below starts from this folder** (the "project folder").
+
+### Step 3: Install the packages (once, a few minutes)
+
+```powershell
+npm run install:all
+```
+
+### Step 4: Create the two databases (once)
+
+On Windows, `psql` is not on the PATH, so call it by its full path. Change `16` if you installed another version. Type your PostgreSQL password when asked; nothing shows while you type.
+
+```powershell
+& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "CREATE DATABASE reward_system;"
+& "C:\Program Files\PostgreSQL\16\bin\psql.exe" -U postgres -c "CREATE DATABASE reward_system_test;"
+```
+
+Each line should print `CREATE DATABASE`. (macOS/Linux: `psql -U postgres -c "CREATE DATABASE reward_system;"`, and the same for `reward_system_test`.)
+
+### Step 5: Create the configuration file (once)
+
+```powershell
+copy backend\.env.example backend\.env
+notepad backend\.env
+```
+
+(macOS/Linux: `cp backend/.env.example backend/.env`.)
+
+In Notepad, put your PostgreSQL password in the two database lines, in place of the second `postgres` (between `:` and `@`):
+
+```
+DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/reward_system?schema=public"
+TEST_DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/reward_system_test?schema=public"
+```
+
+If the password contains special characters, write them encoded in these two lines only: `@` → `%40`, `#` → `%23`, `%` → `%25`, `/` → `%2F`, `:` → `%3A`. Also replace `JWT_SECRET` and `WALLET_ENCRYPTION_SECRET` with any long random text. Save with **Ctrl + S**.
+
+The backend only reads **`backend\.env`**, not a `.env` in the project folder.
+
+### Step 6: Run it, with three PowerShell windows
+
+Open three PowerShell windows and `cd` into the project folder in each one.
+
+**Window 1: the local blockchain** (leave it running; it prints every transaction)
+
+```powershell
+cd blockchain
+npx hardhat node
+```
+
+Wait for `Started HTTP and WebSocket JSON-RPC server at http://127.0.0.1:8545/`.
+
+**Window 2: deploy the contract, prepare the database, start the backend**
+
+```powershell
+cd blockchain
+npm run deploy:local
+cd ..\backend
+npx prisma migrate deploy
+npx prisma generate
+npm run seed
+npm run dev
+```
+
+What you should see:
+
+- `deploy:local` ends with `StudentRewardSystem deployed at: 0x…`.
+- `migrate deploy` ends with `All migrations have been successfully applied`.
+- `seed` ends with `✅ Seed complete` and the demo accounts.
+- `dev` shows `⛓️ Connected to chain 31337…` and `🚀 API running on http://localhost:5000/api`. Leave it running.
+
+**Window 3: the website**
+
+```powershell
+cd frontend
+npm run dev
+```
+
+### Step 7: Open the website
+
+Go to **<http://localhost:5173>** and sign in. The login page has buttons that fill in each demo account:
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@demo-university.edu` | `Admin123!` |
+| Organizer | `organizer@demo-university.edu` | `Organizer123!` |
+| Student | `student@demo-university.edu` | `Student123!` |
+
+More accounts are listed in [Demo accounts](#7-demo-accounts). The green pill in the top bar shows the blockchain is connected.
+
+### Every time after that
+
+The local blockchain keeps its data in memory, so **each time you start window 1 again, the chain is empty**. Then:
+
+1. Window 1: `cd blockchain`, then `npx hardhat node`
+2. Window 2: `cd blockchain`, then `npm run deploy:local`, then `cd ..\backend`, `npm run seed`, `npm run dev`
+3. Window 3: `cd frontend`, then `npm run dev`
+
+You don't need to repeat steps 1 to 5, `migrate deploy` or `generate`.
+
+### Run the tests
+
+```powershell
+cd blockchain
+npx hardhat test        # 16 smart contract tests
+
+cd ..\backend
+npm test                # backend tests (uses reward_system_test and starts its own chain)
+npm run e2e             # full "Sara" scenario against the running app (windows 1–3 must be running)
+```
+
+### Stop everything
+
+Press **Ctrl + C** in each of the three windows.
+
+### Common mistakes
+
+| You see | Fix |
+|---|---|
+| `Cannot find path ...\backend\.env.example` or `Missing script: "seed"` | You are in the wrong folder. `cd` into the project folder first (step 2). |
+| `npx` asks *Need to install the following packages: prisma@…* | Wrong folder: answer **n**, then `cd backend`. |
+| `psql : The term 'psql' is not recognized` | Use the full path shown in step 4. |
+| `P1000: Authentication failed` | The password in `backend\.env` doesn't match your PostgreSQL password (step 5). |
+| `Request failed with status code 500` on login | The backend isn't running; look at window 2 for its error. |
+| Login says *Invalid email or password* for the demo accounts | The seed didn't finish. Run `npm run seed` again in `backend` and read its last line. |
+| `contract is not deployed` / red *Blockchain offline* pill | Window 1 was restarted: redeploy and re-seed (see *Every time after that*). |
+
+More solutions are in [Troubleshooting](#9-troubleshooting).
+
 ---
 
 ## Contents
 
+0. [Quick start: run the project step by step](#quick-start-run-the-project-step-by-step)
 1. [How it works](#1-how-it-works)
 2. [Prerequisites](#2-prerequisites)
 3. [Installation](#3-installation)
@@ -49,6 +207,17 @@ Student redeems a reward ──► Smart contract redeemPoints() (signed by the 
 - **Points live on the blockchain.** The contract's balance is the authoritative one; the database keeps a cached copy for lists and sorting.
 - **The database never trusts the client** for points or prices: event points are set by the admin, reward prices come from the database.
 - **Every user gets a wallet** when the account is created. In this local development build those are *custodial* wallets: the backend stores each private key encrypted (AES-256-GCM) and signs on the user's behalf. Organizers sign awards with their own authorized wallet, and students sign their own redemptions.
+
+  **How do these wallets compare with MetaMask?** Technically they are the same kind of wallet: a secp256k1 private key, an address derived from it, and standard ECDSA-signed Ethereum transactions, created with `ethers.Wallet.createRandom()`. The blockchain cannot tell who signed a transaction, and one of these keys imported into MetaMask shows the same address and balance. The difference is who holds the key and who approves:
+
+  | | Our backend wallets | MetaMask |
+  |---|---|---|
+  | Private key held by | Our server, encrypted (AES-256-GCM) | The user, on their own device |
+  | Transaction approved by | The server, automatically, after checking the user's login and role | The user, clicking **Confirm** in a pop-up |
+  | Type | Custodial (like a bank holding the account) | Non-custodial (only the user controls it) |
+  | Main risk | A server compromise could expose keys | A lost key cannot be recovered |
+
+  In this prototype MetaMask is only used to view the local chain (Profile page → **Connect MetaMask to Hardhat**). Letting students sign their own redemptions in MetaMask is the planned next step.
 - **No personal data on-chain**: only wallet addresses, opaque achievement identifiers (bytes32) and credential hashes.
 - **Credential verification** recomputes the credential hash from the database record and checks it against the contract, so a credential edited in the database shows as **Invalid**, and a revoked one as **Revoked**.
 
@@ -231,15 +400,15 @@ Start the node (1), **re-deploy (2) and re-seed (`npm run seed`)** because the n
 
 ## 7. Demo accounts
 
-Development-only accounts created by the seed. All people are fictional.
+Development-only accounts created by the seed. 
 
 | Role | Email | Password |
 |---|---|---|
 | Admin | `admin@demo-university.edu` | `Admin123!` |
 | Organizer | `organizer@demo-university.edu` | `Organizer123!` |
 | Organizer | `organizer2@demo-university.edu` | `Organizer123!` |
-| Student | `student@demo-university.edu` (Yasmine) | `Student123!` |
-| Students | `karim@`, `lina@`, `omar@`, `emily@`, `lucas@` + `demo-university.edu` | `Student123!` |
+| Student | `student@demo-university.edu` (Serine Naas) | `Student123!` |
+| Students | `karim@` (Karim Mansouri), `ibtihal@` (Ibtihal Djezzar), `hibatarrahmane@` (Hibatarrahmane Remmache), `serine.boutiche@` (Serine Boutiche) + `demo-university.edu` | `Student123!` |
 
 The login page has one-click buttons that fill in the Admin, Organizer and Student accounts.
 
